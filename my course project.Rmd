@@ -1,0 +1,215 @@
+---
+title: "Machine Learning Model"
+author: "Martin Okwumuo"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Executive Summary
+
+The goal of this project is to predict the manner in which participants performed a barbell lift. The outcome variable is `classe`, which has five possible values (A-E). Data were collected from accelerometers placed on the belt, forearm, arm, and dumbbell of six participants.
+
+A Random Forest classifier was selected because it provides excellent predictive performance for high-dimensional sensor data and requires relatively little tuning.
+
+# Loading Packages and Data
+
+```{r data-import, message=FALSE, warning=FALSE}
+requiredPackages <- c(
+  "caret",
+  "randomForest",
+  "rpart",
+  "rpart.plot",
+  "ggplot2",
+  "corrplot",
+  "e1071"
+)
+
+newPackages <- requiredPackages[
+  !(requiredPackages %in% installed.packages()[,"Package"])
+]
+
+if(length(newPackages) > 0){
+  install.packages(newPackages)
+}
+
+lapply(requiredPackages, library, character.only = TRUE)
+
+set.seed(12345)
+
+trainingURL <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+
+training <- read.csv(
+  trainingURL,
+  na.strings = c("NA","","#DIV/0!")
+)
+```
+
+# Data Cleaning
+
+Variables with mostly missing values and identification variables are removed.
+
+```{r cleaning}
+naColumns <- colSums(is.na(training))
+
+training <- training[, naColumns < 0.95 * nrow(training)]
+
+training <- training[, -(1:7)]
+
+dim(training)
+```
+
+# Partitioning the Data
+
+The training data are divided into a training subset and validation subset.
+
+```{r partition}
+inTrain <- createDataPartition(
+  training$classe,
+  p = 0.70,
+  list = FALSE
+)
+
+trainData <- training[inTrain, ]
+validData <- training[-inTrain, ]
+
+dim(trainData)
+dim(validData)
+```
+
+# Exploratory Analysis
+
+Distribution of outcome classes.
+
+```{r fig1, fig.height=4, fig.width=6}
+qplot(classe,
+      data=trainData,
+      fill=classe)
+```
+
+Correlation among a subset of predictors.
+
+```{r fig2, fig.height=6, fig.width=6}
+numericVars <- trainData[,sapply(trainData,is.numeric)]
+
+corrplot(
+  cor(numericVars[,1:20]),
+  method="color",
+  tl.cex=.6
+)
+```
+
+# Cross Validation Setup
+
+```{r cv}
+fitControl <- trainControl(
+  method = "cv",
+  number = 5
+)
+```
+
+# Model 1: Decision Tree
+
+```{r tree}
+trainData$classe <- as.factor(trainData$classe)
+validData$classe <- as.factor(validData$classe)
+treeFit <- train(
+  classe ~ .,
+  data = trainData,
+  method = "rpart",
+  trControl = fitControl
+)
+
+treePred <- predict(treeFit, validData)
+
+treeCM <- confusionMatrix(
+  treePred,
+  validData$classe
+)
+
+treeCM
+```
+
+Decision tree visualization.
+
+```{r fig3, fig.height=6, fig.width=8}
+rpart.plot(treeFit$finalModel)
+```
+
+# Model 2: Random Forest
+
+```{r rf}
+library(randomForest)
+
+set.seed(12345)
+
+rfFit <- randomForest(
+  classe ~ .,
+  data = trainData,
+  ntree = 100
+)
+
+rfPred <- predict(rfFit, validData)
+
+rfCM <- confusionMatrix(rfPred, validData$classe)
+rfCM
+```
+
+# Variable Importance
+
+```{r fig4, fig.height=6, fig.width=8}
+plot(varImp(rfFit),
+     top = 20)
+```
+
+# Model Comparison
+
+```{r comparison}
+treeAccuracy <- treeCM$overall["Accuracy"]
+
+rfAccuracy <- rfCM$overall["Accuracy"]
+
+results <- data.frame(
+  Model = c("Decision Tree","Random Forest"),
+  Accuracy = c(treeAccuracy, rfAccuracy)
+)
+
+results
+```
+
+# Expected Out-of-Sample Error
+
+The expected out-of-sample error is estimated using the validation accuracy.
+
+```{r oos}
+accuracy <- rfCM$overall["Accuracy"]
+
+oosError <- 1 - accuracy
+
+accuracy
+oosError
+```
+
+# Final Model
+
+The Random Forest model achieved substantially higher accuracy than the decision tree and was selected as the final prediction model.
+
+```{r finalmodel}
+training$classe <- as.factor(training$classe)
+set.seed(12345)
+finalRF <- randomForest(
+  classe ~ .,
+  data = training,
+  ntree = 250
+)
+finalRF
+```
+
+# Conclusion
+
+A Random Forest classifier was developed to predict the quality of barbell lifts using accelerometer measurements. After removing variables with excessive missing data and non-predictive identifiers, the model was trained using five-fold cross-validation. The Random Forest model substantially outperformed a simple decision tree and achieved a very low estimated out-of-sample error. Therefore, it was selected as the final model for predicting the 20 unseen test cases.
+The data for this project is from:
+"http://web.archive.org/web/20161224072740/http:/groupware.les.inf.puc-rio.br/har"
